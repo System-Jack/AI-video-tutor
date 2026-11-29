@@ -35,6 +35,7 @@ sidebarDoc.getElementById("send-button").disabled = false
  */
 async function generateAudio(text) {
     text = text.replaceAll('-',' minus ')
+    text = text.replace('|', ' absolute value of ')
     const audio = await tts.generate(text, {
         voice: "am_liam"
     })

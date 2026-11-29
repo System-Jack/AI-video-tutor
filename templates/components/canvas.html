@@ -7,11 +7,31 @@ In addition to that, also contains the caption frame that displays closed captio
 
 </canvas>
 
+<div id = "caption-frame"></div>
+
 <style>
+
     #whiteboard {
         background-color:black;
         width:100%;
         height:100%;
+    }
+
+    #caption-frame {
+        visibility:hidden;
+        opacity:0.5;
+        color:yellow;
+        background-color:#0D0D0D;
+        position:absolute;
+        bottom:1.25rem;
+        left:0;
+        right:0;
+        width:fit-content;
+        max-width:80%;
+        overflow-wrap: break-word;
+        text-align:center;
+        font-size:1.2rem;
+        padding:0.5rem;
     }
 </style>
 
@@ -397,11 +417,13 @@ In addition to that, also contains the caption frame that displays closed captio
             const distance = getInstructionsDistance(segments[i].instructions)
             const duration = blobs[i].duration
             const speed = distance / duration
+            document.getElementById("caption-frame").textContent = segments[i].narration
             await Promise.all([
                 speak(blobs[i].blob),
                 executeInstructions(segments[i].instructions, speed),
             ])
         }
+        document.getElementById("caption-frame").textContent = ""
     }
 
 

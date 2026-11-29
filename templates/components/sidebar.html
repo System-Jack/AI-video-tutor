@@ -7,7 +7,8 @@ SIDEBAR.HTML: The sidebar panel that contains text input, and generic frontend f
 
 
 <div id = "sidebar">
-    <button id = "open-close-button">Close Sidebar</button>
+    <button id = "closed-captions-toggle-button" title = "Enable/Disable Closed Captions">CC</button>
+    <button id = "open-close-button" title = "Open/Close the Sidebar">Close Sidebar</button>
     <div id = "sidebar-contents">
         <div id = "message-history">
             <ul id = "message-list">
@@ -16,7 +17,7 @@ SIDEBAR.HTML: The sidebar panel that contains text input, and generic frontend f
         <div id = "input-module">
             <p id = "disclaimer">AI Video Tutor can produce erroneous responses. Please double-check them.</p>
             <textarea id = "text-input" placeholder = " Loading dependencies..." disabled></textarea>
-            <button id = "send-button" disabled>&#10148;</button>
+            <button id = "send-button" title = "Click here to send your question" disabled>&#10148;</button>
         </div>
     </div>
 </div>
@@ -56,6 +57,12 @@ SIDEBAR.HTML: The sidebar panel that contains text input, and generic frontend f
         color:white;
         background-color:#0D0D0D;
         justify-self:right;
+    }
+
+    #closed-captions-toggle-button {
+        align-self:flex-end;
+        margin-top:.7rem;
+        margin-right:.5rem;
     }
 
     #open-close-button {
@@ -167,6 +174,18 @@ SIDEBAR.HTML: The sidebar panel that contains text input, and generic frontend f
             document.getElementById("text-input").value = ""
         }
     })
+
+    let captionsOn = false
+    document.getElementById("closed-captions-toggle-button").onclick = function() {
+        const captionFrame = window.parent.document.getElementById("canvas").contentDocument.getElementById("caption-frame")
+        if (!captionsOn) {
+            captionsOn = true
+            captionFrame.style.visibility = "visible"
+        } else {
+            captionsOn = false
+            captionFrame.style.visibility = "hidden"
+        }
+    }
 
     document.getElementById("open-close-button").onclick = function(){
         const sidebar = document.getElementById("sidebar-contents")
