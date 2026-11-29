@@ -1,3 +1,15 @@
+<!--- >
+INDEX.HTML: The main interface the user interacts with
+- Includes canvas and sidebar as iframe widgets of canvas.html and sidebar.html
+- This arrangement is preferred from a developer perspective
+- This keeps things organized: any needed modification to the canvas or sidebar can be done in their respective files
+- In addition, there is no universal script.js or style.css, as JavaScript and CSS is made to be localized to each file
+- This makes it convenient from a developer standpoint, as there is no need to jump between files to make JavaScript or
+CSS modifications to either the canvas or sidebar alone
+- Moreover, this acts as a safeguard against certain problems, such as a modification to one class causing an
+unintended problem to pop up for another class
+</!--->
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -10,6 +22,12 @@
 </body>
 
 <style>
+
+    /*
+    CSS SUMMARY:
+    - allocate the left 75% of space to the canvas
+    - allocate the remaining 25% of space to the sidebar
+     */
 
     body {
         margin: 0;

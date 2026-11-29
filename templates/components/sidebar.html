@@ -1,3 +1,11 @@
+<!--- >
+SIDEBAR.HTML: The sidebar panel that contains text input, and generic frontend functionalities, namely:
+- "Open/Close Sidebar" button to maximize canvas space
+- "CC" button to toggle closed captions of narration audio
+- Message history to display past questions that have been sent, as well as its timestamp. This acts as confirmation that a particular question has been sent.
+</!--->
+
+
 <div id = "sidebar">
     <button id = "open-close-button">Close Sidebar</button>
     <div id = "sidebar-contents">
@@ -7,13 +15,27 @@
         </div>
         <div id = "input-module">
             <p id = "disclaimer">AI Video Tutor can produce erroneous responses. Please double-check them.</p>
-            <textarea id = "text-input" placeholder = " Send your question here"></textarea>
-            <button id = "send-button">&#10148;</button>
+            <textarea id = "text-input" placeholder = " Loading dependencies..." disabled></textarea>
+            <button id = "send-button" disabled>&#10148;</button>
         </div>
     </div>
 </div>
 
 <style>
+    /**
+    CSS STYLING NOTES:
+    - display:flex and flex-direction:column used on div#sidebar and div#sidebar-contents to be able to push
+    div#input-module to the bottom
+    - display:grid is used on div#input-module to be able to create an arbitrary grid, and place the send button and
+    text field side by side underneath the disclaimer
+    - flex:1 is used to have div#sidebar-contents actively take up the remaining space of its container (div#sidebar)
+    - Units:
+        - % is the percentage of the parent element's property (i.e. height:100% means height is 100% of the parent
+        element's height)
+        - rem means relative to the size of an unformatted letter m displayed on the viewport. Relative units
+        are preferred to make the app display on screens of various sizes
+        - vw/vh represent the unit percentage of viewport width/height
+     */
     #sidebar {
         border-color:white;
         color:white;
@@ -24,9 +46,9 @@
     }
 
     #sidebar-contents {
-        display: flex;
-        flex-direction: column;
-        flex: 1;
+        display:flex;
+        flex-direction:column;
+        flex:1;
     }
 
     button {
@@ -51,7 +73,7 @@
 
     #input-module {
         margin-top:auto;
-        align-self: center;
+        align-self:center;
         width:100%;
         box-sizing:border-box;
         display:grid;
@@ -64,8 +86,8 @@
         background-color:#0D0D0D;
         width:100%;
         min-width:0;
-        box-sizing: border-box;
-        resize: none;
+        box-sizing:border-box;
+        resize:none;
         margin-left:.5rem;
         margin-bottom:.6rem;
     }
@@ -85,6 +107,11 @@
 </style>
 
 <script>
+
+    /*
+    JAVASCRIPT: Consists mainly of event listeners to perform actions when the user interacts with the app
+     */
+
     document.getElementById("send-button").onclick = function(){
         const input = document.getElementById("text-input").value;
         document.getElementById("text-input").value = "";
@@ -93,6 +120,26 @@
         const result = `You (${new Date().toLocaleTimeString()}): ${input}`
         messageHistory.appendChild(message)
         message.textContent = result
+
+        /**
+         * Here, communication with the flask server begins
+         * "/ask" is the Flask endpoint that receives the message sent to the server
+         * "method: POST" means information is being sent to the server
+         * "headers" tells the server the format of the request (variable "body") being sent to it
+         * "body" is the message contents to be sent (const input), encapsulated into a JSON (via JSON.stringify())
+         *
+         * Then, the server response is stored into "response"
+         * "data" is simply the "response parsed into a JavaScript object (via response.json())
+         * "data" contains the lesson instructions, another JSON-formatted string stored into "data.answer"
+         * "instructions" is equal to data.answer, and passed on to the drawing engine via the function "execute()"
+         *
+         * If any error is caught either from the server, due to a
+         * network failure, or due to issues with JSON parsing, the user is alerted that something went wrong
+         *
+         * I use a JSON structure as it is well-suited for rendering a sequence of instructions with varied types,
+         * and specific parameters associated with them. JSON provides a standardized format for communication between
+         * the Flask server and the drawing engine
+         */
         fetch("/ask", {
             method: "POST",
             headers: {
@@ -102,11 +149,24 @@
         })
             .then(response => response.json())
             .then(data => {
+                if (data.error) {
+                    throw new Error(data.error)
+                }
                 const instructions = JSON.parse(data.answer)
-                console.log(instructions)
-                window.parent.document.getElementById("canvas").contentWindow.executeInstructions(instructions)
+                window.parent.document.getElementById("canvas").contentWindow.execute(instructions)
+            })
+            .catch(error => {
+                alert(error.message)
             })
     }
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault()
+            document.getElementById("send-button").click()
+            document.getElementById("text-input").value = ""
+        }
+    })
 
     document.getElementById("open-close-button").onclick = function(){
         const sidebar = document.getElementById("sidebar-contents")

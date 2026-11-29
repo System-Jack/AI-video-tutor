@@ -1,3 +1,8 @@
+<!--- >
+CANVAS.HTML: Contains the whiteboard where the visual explanations are outputted.
+In addition to that, also contains the caption frame that displays closed captions of the narration audio when toggled
+</!--->
+
 <canvas id = "whiteboard">
 
 </canvas>
@@ -11,8 +16,25 @@
 </style>
 
 <script>
-    const canvas = document.getElementById("whiteboard")
-    const ctx = canvas.getContext("2d")
+
+    /*
+    JAVASCRIPT: This is the drawing engine. It consists of various functions and quality control checks. Both of these
+    are needed to make the drawing engine robust enough for fault-tolerance.
+
+    The drawing process is intricate and consists of many individual, asynchronous tasks happening in order.
+    "Promises" allow these to synchronize and communicate errors suppose a task fails. They ensure tasks complete in
+    their intended order by delaying tasks meant to be executed until previous tasks have been completed
+    Promises are a type of object that stores the eventual completion status of an action
+    ("pending", "fulfilled", "rejected")
+
+    "Promise.reject(new Error...)" indicates the current asynchronous task has failed, due to the error message
+    "Promise.resolve()" indicates that the current asynchronous task has been completes successfully
+    "Promise.all(Promise1, Promise2,...,PromiseLast)" waits for ALL the promises in the arguments to finish. It is
+    fulfilled if all the promises are fulfilled, and rejected if ANY one of them are rejected
+     */
+
+    const canvas = document.getElementById("whiteboard") //initializes the whiteboard
+    const ctx = canvas.getContext("2d") //initializes the 2D drawing interface
 
     canvas.width = canvas.clientWidth
     canvas.height = canvas.clientHeight
@@ -20,9 +42,26 @@
     ctx.lineWidth = 2
     ctx.lineCap = "round"
 
-    let Xi = 0
-    let Yi = 0
-    let characters;
+    /*
+    The upcoming functions are going to be helper functions for quality control
+     */
+
+    function getPathDistance(points) {
+        let totalDist = 0
+
+        for (let i = 0; i < points.length - 1; i++) {
+            const dX = points[i + 1][0] - points[i][0]
+            const dY = points[i + 1][1] - points[i][1]
+            totalDist += Math.sqrt(dX * dX + dY * dY)
+        }
+        
+        return totalDist
+    }
+
+    let characters; //this stores the contents of characters.json
+    //characters.json stores a JSON object containing all supported characters and their respective list of pen strokes
+    //Each stroke consist of an (ordered) list of coordinates to connect to render that particular character in
+    //default size
 
     fetch("characters.json")
         .then(response => response.json())
@@ -30,42 +69,155 @@
             characters = data
         })
 
-    function movePen(X, Y, speed, pendown = true) {
+    function getCharacterDistance(character, size) {
+        const strokes = characters[character]
+        let totalDist = 0
+        for (let i = 0; i < strokes.length; i++) {
+            totalDist += getPathDistance(strokes[i])
+        }
 
-        if (!Number.isFinite(X) || !Number.isFinite(Y)) {
+        return totalDist * (size / 100)
+    }
+
+    function getTextDistance(text, size) {
+        let totalDist = 0
+        for (let i = 0; i < text.length; i++) {
+            totalDist += getCharacterDistance(text[i], size)
+        }
+        return totalDist
+    }
+
+    function getInstructionsDistance(instructions) {
+        let totalDist = 0
+
+        for (let i = 0; i < instructions.length; i++) {
+            if (instructions[i].type === "diagram1" || instructions[i].type === "diagram2") {
+                totalDist += getPathDistance(instructions[i].points)
+            } else if (instructions[i].type === "write" || instructions[i].type === "writeDiagram1" || instructions[i].type === "writeDiagram2") {
+                totalDist += getTextDistance(instructions[i].text, instructions[i].size)
+            }
+        }
+
+        return totalDist
+    }
+
+    function getTextDimensions(text, size) {
+        return {
+            width: text.length * 0.75 * size,
+            height: 1.25 * size
+        }
+    }
+
+
+    const occupiedRects = []
+    /*
+    This is an array documenting essentially the regions of space occupied by text
+    This is so that before the drawing engine writes something, it ensures that it does not write over existing text
+     */
+
+    /*
+    The upcoming functions are going to be quality control functions
+     */
+
+
+    function isOverlapping(rect1, rect2) {
+        const above = rect1.Y + rect1.height <= rect2.Y
+        const below = rect2.Y + rect2.height <= rect1.Y
+        const left = rect1.X + rect1.width <= rect2.X
+        const right = rect2.X + rect2.width <= rect1.X
+
+        return !(above || below || left || right)
+    }
+
+    function resolveOverlap(rect, rectList) {
+        let overlapDetected = true
+
+        outerLoop:
+            while (overlapDetected) {
+                for (let i = 0; i < rectList.length; i++) {
+                    if (isOverlapping(rect, rectList[i])) {
+                        rect.Y = rect.Y + rect.height + 15
+                        continue outerLoop
+                    }
+                }
+                overlapDetected = false
+            }
+
+        rectList.push(rect)
+
+        return rect
+    }
+
+    function clipRegion(rect){
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(rect.X, rect.Y, rect.width, rect.height)
+        ctx.clip()
+    }
+
+    /*
+    The upcoming functions are going to be the drawing + writing functions
+     */
+
+    let currentX = 0
+    let currentY = 0
+
+    /**
+     * This function performs a stroke from (startX, startY) to (targetX, targetY) at a particular speed
+     * This is accomplished by making multiple micro-strokes from (currentX, currentY) to (nextX, nextY), until the pen
+     * reaches (targetX, targetY)
+     * (currentX, currentY) is initially (startX, startY) (or set to (0, 0) for the VERY first call of this function)
+     * After each micro-stroke, (currentX, currentY) takes on (nextX, nextY), and (nextX, nextY) are given new values
+     * It is important to incorporate speed to ensure it synchronizes with narration audio
+     * @param targetX the target point's X-coordinate
+     * @param targetY the target point's Y-coordinate
+     * @param speed pen movement speed (in pixels per second)
+     * @param pendown whether the pen should be held down or not. By default this is true (make a stroke). If false,
+     * this function simply acts as a go-to function from (startX, startY) to (targetX, targetY)
+     * @returns {Promise<void>} A Promise that is fulfilled upon successful execution and rejected upon failure
+     */
+    function movePen(targetX, targetY, speed, pendown = true) {
+
+        if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) {
             return Promise.reject(new Error("Invalid coordinate(s)"))
         }
 
-        const dX = X - Xi
-        const dY = Y - Yi
+        if (!pendown) {
+            currentX = targetX
+            currentY = targetY
+            return Promise.resolve()
+        }
+
+        const dX = targetX - currentX
+        const dY = targetY - currentY
         const distance = Math.sqrt(dX * dX + dY * dY)
 
         if (!Number.isFinite(speed) || speed <= 0) {
             return Promise.reject(new Error("Invalid speed"))
-        } else if (distance <= 0) {
+        } else if (distance === 0) {
             return Promise.resolve()
         }
 
         const duration = distance / speed
         const startTime = performance.now()
 
-        const startX = Xi
-        const startY = Yi
+        const startX = currentX
+        const startY = currentY
+
+        //The above lines of code are declaration of constants and error handlers
 
         return new Promise(resolve => {
             function animate() {
                 const elapsedTime = (performance.now() - startTime) / 1000
                 const progress = Math.min(elapsedTime / duration, 1)
-                const newX = startX + dX * progress
-                const newY = startY + dY * progress
-                if (pendown) {
-                    ctx.beginPath()
-                    ctx.moveTo(Xi, Yi)
-                    ctx.lineTo(newX, newY)
-                    ctx.stroke()
-                }
-                Xi = newX
-                Yi = newY
+                const nextX = startX + dX * progress
+                const nextY = startY + dY * progress
+                ctx.beginPath()
+                ctx.moveTo(currentX, currentY)
+                ctx.lineTo(nextX, nextY)
+                ctx.stroke()
+                currentX = nextX
+                currentY = nextY
                 if (progress < 1)
                     requestAnimationFrame(animate)
                 else
@@ -79,12 +231,6 @@
     async function drawPath(points, speed) {
         for (let i = 0; i < points.length; i++) {
             await movePen(points[i][0], points[i][1], speed, i !== 0)
-        }
-    }
-
-    async function executeInstructions(instructions) {
-        for (let i = 0; i < instructions.length; i++) {
-            await drawPath(instructions[i].points, instructions[i].speed)
         }
     }
 
@@ -102,10 +248,163 @@
         }
     }
 
-    async function drawText(text, X, Y, size, speed) {
+    //main writing function
+    async function drawText(text, X, Y, size, speed, preventOverlap = true) {
+        let wrap = false
+        let rect = {
+            X: X,
+            Y: Y,
+            width: getTextDimensions(text, size).width,
+            height: getTextDimensions(text, size).height,
+        }
+
+        if (preventOverlap) {
+            if (X + rect.width > 550) {
+                X = Math.max(51, 550 - rect.width)
+                rect.X = X
+                if (X + rect.width > 550) {
+                    wrap = true
+                }
+            }
+            if (wrap) {
+                const maxChars = Math.floor((550 - X) / (size * 0.75))
+                const numLines = Math.ceil(text.length / maxChars)
+                rect.height += (numLines - 1) * size * 1.5
+                rect.width = maxChars * size * 0.75
+            }
+            rect = resolveOverlap(rect, occupiedRects)
+        }
+
+        const Xi = X
+
+        X = rect.X
+        Y = rect.Y
         for (let i = 0; i < text.length; i++) {
+            if (X + size * 0.75 > 550 && preventOverlap) {
+                X = Xi
+                Y += size * 1.5
+            }
             await drawCharacter(text[i], X, Y, size, speed)
             X += size * 0.75
         }
     }
+
+    /* Main drawing engine function:
+    * "diagram1" --> draw in the diagram1 region
+    * "diagram2" --> draw in the diagram2 region
+    * "write" --> write text in the writing region
+    * "writeDiagram1" --> write text in the diagram1 region
+    * "writeDiagram2" --> write text in the diagram2 region
+    * "erase[region_name]" --> clears region_name
+    * All writing processes refer to characters.json to make character illustrations
+     */
+    async function executeInstructions(instructions, speed) {
+        for (let i = 0; i < instructions.length; i++) {
+            if (instructions[i].type === "diagram1") {
+                const rect = {
+                    X: 700,
+                    Y: 50,
+                    height: 400,
+                    width: 500
+                }
+                clipRegion(rect)
+                await drawPath(instructions[i].points, speed)
+                ctx.restore()
+            } else if (instructions[i].type === "diagram2") {
+                const rect = {
+                    X: 700,
+                    Y: 500,
+                    height: 400,
+                    width: 500
+                }
+                clipRegion(rect)
+                await drawPath(instructions[i].points, speed)
+                ctx.restore()
+            } else if (instructions[i].type === "write") {
+                const rect = {
+                    X: 50,
+                    Y: 50,
+                    width: 600,
+                    height: 850
+                }
+                clipRegion(rect)
+                await drawText(instructions[i].text, instructions[i].X, instructions[i].Y, instructions[i].size, speed)
+                ctx.restore()
+            } else if (instructions[i].type === "writeDiagram1") {
+                const rect = {
+                    X: 700,
+                    Y: 50,
+                    width: 500,
+                    height: 400
+                }
+                clipRegion(rect)
+                await drawText(
+                    instructions[i].text,
+                    instructions[i].X,
+                    instructions[i].Y,
+                    instructions[i].size,
+                    speed,
+                    false
+                )
+                ctx.restore()
+            } else if (instructions[i].type === "writeDiagram2") {
+                const rect = {
+                    X: 700,
+                    Y: 500,
+                    width: 500,
+                    height: 400
+                }
+                clipRegion(rect)
+                await drawText(
+                    instructions[i].text,
+                    instructions[i].X,
+                    instructions[i].Y,
+                    instructions[i].size,
+                    speed,
+                    false
+                )
+                ctx.restore()
+
+            } else if (instructions[i].type === "eraseWriting") {
+                ctx.clearRect(50, 50, 600, 850)
+                occupiedRects.length = 0 //clears the occupiedRects array
+            } else if (instructions[i].type === "eraseDiagram1") {
+                ctx.clearRect(700, 50, 500, 400)
+            } else if (instructions[i].type === "eraseDiagram2") {
+                ctx.clearRect(700, 500, 500, 400)
+            }
+        }
+    }
+
+    /*
+    The last function is the main function that integrates drawing, writing, erasing, audio narration, and captions.
+    The instructions are the LLM-generated JSON instructions, stored in "segments"
+     */
+
+    async function execute(segments) {
+        console.log(
+            canvas.width,
+            canvas.height,
+            canvas.clientWidth,
+            canvas.clientHeight
+        )
+        let blobs = []
+        for (let i = 0; i < segments.length; i++) {
+            const blob = await generateAudio(segments[i].narration)
+            blobs.push(blob)
+        }
+        for (let i = 0; i < segments.length; i++) {
+            const distance = getInstructionsDistance(segments[i].instructions)
+            const duration = blobs[i].duration
+            const speed = distance / duration
+            await Promise.all([
+                speak(blobs[i].blob),
+                executeInstructions(segments[i].instructions, speed),
+            ])
+        }
+    }
+
+
 </script>
+
+<script type="module" src="narration.js"></script>
